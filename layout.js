@@ -49,9 +49,10 @@ async function readLayout(buffer, label, selectedColor='FFFF00') {
     const address=a?.match(/^([A-Z]+)(\d+)$/);
     if(!value || !address)continue;
     const col=column(address[1]), row=Number(address[2]), end=palletMerges.get(a);
-    const explicit=value.match(/^(?:пал+ет[аы]?\s*)?№\s*(\d+)(?:\s*(?:[-–—].*|\([^)]*\)))?$/i);
+    const numbered=value.match(/^(?:пал+ет[аы]?\s*)?№\s*(\d+)(.*)$/is);
     const unknown=/^(?:б\/н(?:\s|$)|№?\s*\?$)/i.test(value);
-    const name=explicit?.[1] || (unknown?value:null) || (end && /^\d+$/.test(value)?value:null);
+    // Merged headers can carry a free-form name. Keep the suffix on numbered headers.
+    const name=numbered ? (numbered[2].trim()?value:numbered[1]) : (end || unknown ? value : null);
     if(end && name)for(let c=col;c<=end;c++)mergedColumns.add(c);
     cells.push({a,col,row,end,name,value,selected:matchingFill[Number(attr(m[1],'s')||0)]});
   }
