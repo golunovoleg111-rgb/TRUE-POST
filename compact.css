@@ -107,3 +107,11 @@ main :is(.page-intro p,.field-hint), #review > p, #review details > p,
 }
 #review .barcode-options button { justify-content: flex-start; text-align: left; }
 #review .barcode-options button:focus-visible { outline: 2px solid #894bb3; outline-offset: -2px; }
+
+.wb-mode { display: flex; gap: 8px; padding: 0; margin: 0 0 12px; border: 0; }
+.wb-mode legend { margin-bottom: 4px; font-size: 13px; font-weight: 700; }
+.wb-mode label { display: flex; align-items: center; gap: 5px; margin: 0; padding: 5px 12px; border: 1px solid #d7c1e7; border-radius: 999px; cursor: pointer; }
+.wb-mode label:has(:checked) { background: #eddcf9; color: #633482; }
+.wb-mode input { width: auto; margin: 0; accent-color: #78409f; }
+#boxCodesExport[hidden], #wbHelp[hidden] { display: none; }
+.export-grid:has(#boxCodesExport[hidden]) { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }

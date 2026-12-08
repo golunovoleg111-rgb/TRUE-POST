@@ -172,12 +172,40 @@ function assemblyRows(){
 }
 function readAssembly(rows){let p='';const out=[];for(const r of rows.slice(1)){if(!r.some(Boolean))continue;if(!r[1]&&r[0]){p=r[0];continue}const [barcode,qty,shk,color,size,product,no]=r;if(!barcode||!Number.isSafeInteger(+qty)||+qty<1)fail('Некорректная строка для баркода '+barcode);out.push({barcode:String(barcode),qty:+qty,shk:String(shk||'').trim(),p:String(p),color,size,product:product||catalogIndex.barcodes.get(String(barcode))?.product||'',no})}if(!out.length)fail('Нет товарных строк');return out}
 let shared=null;
-async function imported(){if(!$('assembled').files.length&&!shared&&assemblyBoxCodes)return readAssembly(assemblyRows());return readImportedSource()}
+async function imported(useDraft=false){if(!$('assembled').files.length&&!shared&&(assemblyBoxCodes||(useDraft&&boxes.length)))return readAssembly(assemblyRows());return readImportedSource()}
 async function readImportedSource(){if(shared&&!$('assembled').files.length)return readAssembly(shared);const w=await fileBook($('assembled'));const sheet=w.worksheets[0],rows=grid(sheet);let i=0;sheet.eachRow(row=>{const values=rows[i++],note=row.getCell(1).note;const box=typeof note==='string'?note.match(/^WB-box:(\d+)$/)?.[1]:undefined;if(box&&!values[6])values[6]=box});if(!/баркод/i.test(rows[0]?.[0]))fail('Первая колонка должна содержать баркод');return readAssembly(rows)}
 function checked(rows){const byBox=new Map(),byCode=new Map();for(const x of rows){const key=x.no?JSON.stringify([x.p,String(x.no)]):null;if(key&&x.shk){if(byBox.has(key)&&byBox.get(key)!==x.shk)fail('В коробке '+x.no+' разные ШК');byBox.set(key,x.shk)}}for(const x of rows){const key=x.no?JSON.stringify([x.p,String(x.no)]):null;x.shk=x.shk||(key&&byBox.get(key));if(!x.shk)fail('Заполните ШК короба для '+x.barcode);const owner=key||x.p;if(byCode.has(x.shk)&&byCode.get(x.shk)!==owner)fail('ШК '+x.shk+' назначен разным коробкам');byCode.set(x.shk,owner)}return rows}
 async function templateFile(items){const m=new Map();for(const x of items)m.set(x.barcode,(m.get(x.barcode)||0)+x.qty);await writeBook('template.xlsx',[['Баркод','Количество'],...m])}
-on('template',async()=>templateFile(await imported()));on('final',async()=>writeBook('shk-excel.xlsx',[['Баркод товара','Кол-во товаров','ШК короба'],...checked(await imported()).map(x=>[x.barcode,x.qty,x.shk])]));
-on('cards',async()=>{const rows=checked(await imported()),pallets=new Map();for(const x of rows){if(!x.p)fail('В файле нет номеров палет');if(!pallets.has(x.p))pallets.set(x.p,new Map());const p=pallets.get(x.p);if(!p.has(x.shk))p.set(x.shk,[]);p.get(x.shk).push(x)}const sum=a=>a.reduce((n,x)=>n+x.qty,0);const html=[...pallets].map(([p,groups])=>'<details open><summary>Палета '+esc(palletCaption(p))+' <small>Коробов: '+groups.size+' · Товаров: '+sum([...groups.values()].flat())+' шт.</small></summary>'+[...groups].map(([code,a])=>'<article><input type="checkbox"><div><b>'+esc(code)+'</b> · '+(new Set(a.map(x=>x.barcode)).size===1?'МОНО':'МИКС')+'<br>Итого: '+sum(a)+' шт.</div><ul>'+a.map(x=>'<li>'+esc([x.product||x.barcode,x.color,'размер '+x.size].join(', '))+' — '+x.qty+' шт.</li>').join('')+'</ul></article>').join('')+'</details>').join('');download('Задание по палетам.html','<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Задание по палетам</title><style>body{font:16px Arial;background:#f5f7fa;margin:3vw}details{background:white;border-left:5px solid #2673c5;border-radius:8px;margin:16px 0;overflow:hidden}summary{padding:18px;background:#dceaff;font-weight:bold;cursor:pointer}small{float:right;color:#205b49}article{display:flex;gap:20px;align-items:center;padding:14px;border-top:1px solid #ddd}article:has(:checked){opacity:.5}ul{margin:0}</style><h1>Задание по палетам</h1>'+html,'text/html;charset=utf-8')});
+const isFbs=()=>$('wbMode').querySelector(':checked').value==='fbs';
+const fboHint=$('wb-hint').textContent;
+$('wbMode').onchange=()=>{
+  const fbs=isFbs();
+  $('boxCodesExport').hidden=fbs;
+  $('wbHelp').hidden=fbs;
+  $('wb-hint').textContent=fbs?'Добавьте сборочный XLSX или используйте текущую проверенную сборку. Для FBS ШК коробов на этом этапе не нужны.':fboHint;
+  $('cardsRequirement').textContent=fbs?'Нужны номера палет и коробок из сборочного задания':'Нужны номера палет и ШК коробов';
+  msg('');
+};
+$('wbMode').onchange();
+on('template',async()=>templateFile(await imported(isFbs())));
+on('final',async()=>writeBook('shk-excel.xlsx',[['Баркод товара','Кол-во товаров','ШК короба'],...checked(await imported()).map(x=>[x.barcode,x.qty,x.shk])]));
+on('cards',async()=>{
+  const fbs=isFbs();
+  const source=await imported(fbs);
+  const rows=fbs?source:checked(source);
+  const pallets=new Map();
+  for(const item of rows){
+    if(!item.p)fail('В файле нет номеров палет');
+    const boxKey=fbs&&item.no?'number:'+item.no:item.shk;
+    if(!boxKey)fail('В файле нет номеров коробок. Скачайте сборочный XLSX во вкладке «Сборочное задание» и загрузите его сюда.');
+    if(!pallets.has(item.p))pallets.set(item.p,new Map());
+    const groups=pallets.get(item.p);
+    if(!groups.has(boxKey))groups.set(boxKey,[]);
+    const label=fbs&&item.no?'Коробка №'+item.no:item.shk;
+    groups.get(boxKey).push({...item,label});
+  }
+  const sum=a=>a.reduce((n,x)=>n+x.qty,0);const html=[...pallets].map(([p,groups])=>'<details open><summary>Палета '+esc(palletCaption(p))+' <small>Коробов: '+groups.size+' · Товаров: '+sum([...groups.values()].flat())+' шт.</small></summary>'+[...groups].map(([,a])=>'<article><input type="checkbox"><div><b>'+esc(a[0].label)+'</b> · '+(new Set(a.map(x=>x.barcode)).size===1?'МОНО':'МИКС')+'<br>Итого: '+sum(a)+' шт.</div><ul>'+a.map(x=>'<li>'+esc([x.product||x.barcode,x.color,'размер '+x.size].join(', '))+' — '+x.qty+' шт.</li>').join('')+'</ul></article>').join('')+'</details>').join('');download(fbs?'Задание FBS по палетам.html':'Задание по палетам.html','<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Задание по палетам</title><style>body{font:16px Arial;background:#f5f7fa;margin:3vw}details{background:white;border-left:5px solid #2673c5;border-radius:8px;margin:16px 0;overflow:hidden}summary{padding:18px;background:#dceaff;font-weight:bold;cursor:pointer}small{float:right;color:#205b49}article{display:flex;gap:20px;align-items:center;padding:14px;border-top:1px solid #ddd}article:has(:checked){opacity:.5}ul{margin:0}</style><h1>Задание по палетам</h1>'+html,'text/html;charset=utf-8')
+});
 on('packing',e=>{
   const fields=e.target.elements;
   const count=Number(fields.count.value);
